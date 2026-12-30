@@ -219,7 +219,7 @@ function ColoredProtein({ url, filterState, xrayOpacity, synergyMode, setTooltip
             onDoubleClick={(e) => {
               e.stopPropagation();
               if (toolMode !== 'MEASURE' && type !== 'UNKNOWN') {
-                const key = type === 'ANP' ? 'ANP' : type === 'JBJ' ? 'JBJ' : 'Lys745';
+                const key = type === 'ANP' ? 'ANP' : type === 'JBJ' ? 'JBJ' : type;
                 setTooltip({ 
                   visible: true, 
                   x: Math.min(e.clientX, window.innerWidth - 300), 
