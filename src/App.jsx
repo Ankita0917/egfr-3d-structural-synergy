@@ -43,6 +43,8 @@ function ColoredProtein({
   isBound,
   activeCamera,
   setActiveCamera,
+  focusResidue,
+  setFocusResidue,
   orbitRef
 }) {
   const { nodes } = useGLTF(url);
@@ -137,9 +139,63 @@ function ColoredProtein({
     return { localPoint, alignedPoint };
   };
 
+  const getResidueWorldPosition = (residue) => {
+    if (!residue) return null;
+    const resVec = new THREE.Vector3(Number(residue.x), Number(residue.y), Number(residue.z));
+
+    if (!localMeshBounds || !residueBounds) {
+      return groupRef.current ? groupRef.current.localToWorld(resVec.clone()) : resVec;
+    }
+
+    const spanMesh = new THREE.Vector3().subVectors(localMeshBounds.max, localMeshBounds.min);
+    const spanRes = new THREE.Vector3().subVectors(residueBounds.max, residueBounds.min);
+
+    const invMapAxis = (val, rMin, rSpan, mMin, mSpan) => {
+      if (!rSpan || Math.abs(rSpan) < 1e-6) return mMin + mSpan * 0.5;
+      const t = (val - rMin) / rSpan;
+      return mMin + t * mSpan;
+    };
+
+    const localVec = new THREE.Vector3(
+      invMapAxis(resVec.x, residueBounds.min.x, spanRes.x, localMeshBounds.min.x, spanMesh.x),
+      invMapAxis(resVec.y, residueBounds.min.y, spanRes.y, localMeshBounds.min.y, spanMesh.y),
+      invMapAxis(resVec.z, residueBounds.min.z, spanRes.z, localMeshBounds.min.z, spanMesh.z)
+    );
+
+    if (groupRef.current) {
+      groupRef.current.updateWorldMatrix(true, true);
+      return groupRef.current.localToWorld(localVec);
+    }
+    return localVec;
+  };
+
   useFrame((state, delta) => {
-    // 1. Smooth Camera Fly-To Animation
-    if (activeCamera && orbitRef.current && nodes[activeCamera]) {
+    // 1a. Smooth Zoom Into Searched Residue
+    if (focusResidue && orbitRef.current) {
+      const targetLookAt = getResidueWorldPosition(focusResidue);
+      if (targetLookAt) {
+        const currentDir = state.camera.position.clone().sub(orbitRef.current.target);
+        if (currentDir.lengthSq() < 1e-6) currentDir.set(0, 0, 1);
+        currentDir.normalize();
+
+        const desiredDistance = 0.45;
+        const desiredCamPos = targetLookAt.clone().addScaledVector(currentDir, desiredDistance);
+
+        state.camera.position.lerp(desiredCamPos, Math.min(delta * 4.5, 1));
+        orbitRef.current.target.lerp(targetLookAt, Math.min(delta * 4.5, 1));
+        orbitRef.current.update();
+
+        if (
+          state.camera.position.distanceTo(desiredCamPos) < 0.02 &&
+          orbitRef.current.target.distanceTo(targetLookAt) < 0.02
+        ) {
+          setFocusResidue(null);
+        }
+      }
+    }
+
+    // 1b. Smooth Camera Fly-To Animation
+    if (!focusResidue && activeCamera && orbitRef.current && nodes[activeCamera]) {
       const camNode = nodes[activeCamera];
       camNode.updateMatrixWorld(true);
 
@@ -318,7 +374,7 @@ function ColoredProtein({
                 return;
               }
 
-              const { localPoint, alignedPoint } = getAlignedResiduePoint(e.point);
+              const { alignedPoint } = getAlignedResiduePoint(e.point);
               const nearest = findNearestResidue(residues, alignedPoint);
               if (nearest) {
                 if (onSelectResidue) onSelectResidue(nearest);
@@ -345,7 +401,7 @@ function ColoredProtein({
               e.stopPropagation();
               if (toolMode === 'MEASURE') return;
 
-              const { localPoint, alignedPoint } = getAlignedResiduePoint(e.point);
+              const { alignedPoint } = getAlignedResiduePoint(e.point);
               const nearest = findNearestResidue(residues, alignedPoint);
               if (!nearest) return;
 
@@ -408,6 +464,7 @@ export default function App() {
   const [residues, setResidues] = useState([]);
   const [selectedResidue, setSelectedResidue] = useState(null);
   const [residueQuery, setResidueQuery] = useState('');
+  const [focusResidue, setFocusResidue] = useState(null);
 
   useEffect(() => {
     loadResidues("/6duk_residues.json")
@@ -465,7 +522,6 @@ export default function App() {
       rest = (r || '').trim();
     }
 
-    // Extract digits (e.g. "824", "F824", "F824CA", "PHE 824")
     const numMatch = rest.match(/\d+/);
     const targetNum = numMatch ? numMatch[0] : rest.toUpperCase();
 
@@ -481,6 +537,8 @@ export default function App() {
 
     if (match) {
       setSelectedResidue(match);
+      setActiveCamera(null);
+      setFocusResidue(match);
       setTooltip({
         visible: true,
         x: 260,
@@ -511,6 +569,7 @@ export default function App() {
 
   const handleStepChange = (step) => {
     setTutorialStep(step);
+    setFocusResidue(null);
     if (step === 1) { setActiveCamera('Cam_full_hexamer'); setFilterState('ALL'); setSynergyMode(false); }
     else if (step === 2) { setFilterState('ALL'); setSynergyMode(false); }
     else if (step === 3) { setFilterState('ALL'); setSynergyMode(false); }
@@ -520,6 +579,7 @@ export default function App() {
 
   const closeWalkthrough = () => {
     setTutorialStep(0);
+    setFocusResidue(null);
     setFilterState('ALL');
     setSynergyMode(false);
     setActiveCamera('Cam_full_hexamer');
@@ -538,7 +598,10 @@ export default function App() {
     RIGHT: THREE.MOUSE.PAN
   };
 
-  const resetCamera = () => setActiveCamera('Cam_full_hexamer');
+  const resetCamera = () => {
+    setFocusResidue(null);
+    setActiveCamera('Cam_full_hexamer');
+  };
 
   const getCursorStyle = () => {
     if (toolMode === 'MEASURE') return 'crosshair';
@@ -823,7 +886,14 @@ export default function App() {
       <Canvas camera={{ position: [0, 0, 2], fov: 45 }}>
         <ambientLight intensity={0.8} />
         <directionalLight position={[10, 20, 15]} intensity={1.5} />
-        <OrbitControls ref={orbitRef} mouseButtons={mouseButtons} enableRotate={true} enablePan={true} enableZoom={true} />
+        <OrbitControls
+          ref={orbitRef}
+          mouseButtons={mouseButtons}
+          enableRotate={true}
+          enablePan={true}
+          enableZoom={true}
+          onStart={() => setFocusResidue(null)}
+        />
         <Suspense fallback={null}>
           <ColoredProtein
             url="/protein.glb"
@@ -838,6 +908,8 @@ export default function App() {
             isBound={isBound}
             activeCamera={activeCamera}
             setActiveCamera={setActiveCamera}
+            focusResidue={focusResidue}
+            setFocusResidue={setFocusResidue}
             orbitRef={orbitRef}
           />
         </Suspense>
