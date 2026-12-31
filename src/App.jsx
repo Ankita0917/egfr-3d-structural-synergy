@@ -42,7 +42,7 @@ function ColoredProtein({
   isBound,
   activeCamera,
   setActiveCamera,
-  orbitRef
+  orbitRef,
 }) {
   const { nodes } = useGLTF(url);
   const synergyMaterialRef = useRef();
@@ -231,14 +231,12 @@ function ColoredProtein({
                 return;
               }
 
-              // Convert world-space click hit back into the model's local coordinate space
               const localPoint = groupRef.current
                 ? groupRef.current.worldToLocal(e.point.clone())
                 : e.point;
 
               const nearest = findNearestResidue(residues, localPoint);
               if (nearest) {
-                console.log('Clicked residue:', nearest);
                 setTooltip({
                   visible: true,
                   x: Math.min(e.clientX, window.innerWidth - 300),
@@ -260,22 +258,57 @@ function ColoredProtein({
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              if (toolMode !== 'MEASURE' && type !== 'UNKNOWN') {
-                const key = type === 'ANP' ? 'ANP' : type === 'JBJ' ? 'JBJ' : 'Lys745';
-                setTooltip({ 
-                  visible: true, 
-                  x: Math.min(e.clientX, window.innerWidth - 300), 
-                  y: Math.min(e.clientY, window.innerHeight - 250), 
-                  data: RESIDUE_DATABASE[key] 
-                });
-              }
+              if (toolMode === 'MEASURE') return;
+
+              const localPoint = groupRef.current
+                ? groupRef.current.worldToLocal(e.point.clone())
+                : e.point;
+
+              const nearest = findNearestResidue(residues, localPoint);
+              if (!nearest) return;
+
+              const isLys745 =
+                nearest.resn?.toUpperCase() === 'LYS' && String(nearest.resi) === '745';
+              const curated =
+                type === 'ANP'
+                  ? RESIDUE_DATABASE.ANP
+                  : type === 'JBJ'
+                    ? RESIDUE_DATABASE.JBJ
+                    : isLys745
+                      ? RESIDUE_DATABASE.Lys745
+                      : null;
+
+              setTooltip({
+                visible: true,
+                x: Math.min(e.clientX, window.innerWidth - 300),
+                y: Math.min(e.clientY, window.innerHeight - 250),
+                data: {
+                  name: curated
+                    ? `${curated.name} — Chain ${nearest.chain} (${nearest.resi})`
+                    : `${nearest.resn} ${nearest.resi} (Chain ${nearest.chain})`,
+                  location: curated
+                    ? `${curated.location} • α-Carbon (${nearest.x.toFixed(1)}, ${nearest.y.toFixed(1)}, ${nearest.z.toFixed(1)})`
+                    : `α-Carbon (${nearest.x.toFixed(1)}, ${nearest.y.toFixed(1)}, ${nearest.z.toFixed(1)})`,
+                  interactionType: curated
+                    ? curated.interactionType
+                    : type === 'ANP'
+                      ? 'Orthosteric Ligand Region'
+                      : type === 'JBJ'
+                        ? 'Allosteric Ligand Region'
+                        : 'Protein Backbone',
+                  roleInSynergy: curated
+                    ? `${curated.roleInSynergy} (${nearest.distance.toFixed(2)} Å to α-carbon)`
+                    : `Individual residue lookup (${nearest.distance.toFixed(2)} Å from double-click point).`,
+                  color: curated ? curated.color : '#00F0FF',
+                },
+              });
             }}
           />
         );
       }
     });
     return validMeshes;
-  }, [nodes, residues, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
