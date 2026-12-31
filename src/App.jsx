@@ -30,6 +30,7 @@ const RESIDUE_DATABASE = {
 };
 
 // --- 3D PROTEIN & ANIMATION COMPONENT ---
+// --- 3D PROTEIN & ANIMATION COMPONENT ---
 function ColoredProtein({
   url,
   residues,
@@ -47,31 +48,73 @@ function ColoredProtein({
   const { nodes } = useGLTF(url);
   const synergyMaterialRef = useRef();
   const groupRef = useRef();
-  
+
   const masterProgress = useRef(1);
+
+  const residueOffset = useMemo(() => {
+    if (!residues?.length) return new THREE.Vector3(0, 0, 0);
+
+    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+
+    for (const r of residues) {
+      if (r.x < min.x) min.x = r.x;
+      if (r.y < min.y) min.y = r.y;
+      if (r.z < min.z) min.z = r.z;
+      if (r.x > max.x) max.x = r.x;
+      if (r.y > max.y) max.y = r.y;
+      if (r.z > max.z) max.z = r.z;
+    }
+
+    return new THREE.Vector3().addVectors(min, max).multiplyScalar(0.5);
+  }, [residues]);
+
+  const getAlignedResiduePoint = (worldPoint) => {
+    const localPoint = groupRef.current
+      ? groupRef.current.worldToLocal(worldPoint.clone())
+      : worldPoint.clone();
+
+    const meshBox = new THREE.Box3();
+    if (groupRef.current) {
+      groupRef.current.traverse((child) => {
+        if (child.isMesh && child.geometry) {
+          child.geometry.computeBoundingBox();
+          const b = child.geometry.boundingBox.clone().applyMatrix4(child.matrix);
+          meshBox.union(b);
+        }
+      });
+    }
+
+    const meshCenter = meshBox.isEmpty()
+      ? new THREE.Vector3(0, 0, 0)
+      : meshBox.getCenter(new THREE.Vector3());
+
+    const alignedPoint = localPoint.clone().sub(meshCenter).add(residueOffset);
+    return { localPoint, alignedPoint };
+  };
 
   useFrame((state, delta) => {
     // 1. Smooth Camera Fly-To Animation
     if (activeCamera && orbitRef.current && nodes[activeCamera]) {
       const camNode = nodes[activeCamera];
       camNode.updateMatrixWorld(true);
-      
+
       const targetPos = new THREE.Vector3();
       camNode.getWorldPosition(targetPos);
-      
+
       const targetQuat = new THREE.Quaternion();
       camNode.getWorldQuaternion(targetQuat);
-      
+
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(targetQuat);
-      
-      const targetLookAt = activeCamera === 'Cam_full_hexamer' 
-        ? new THREE.Vector3(0, 0, 0) 
+
+      const targetLookAt = activeCamera === 'Cam_full_hexamer'
+        ? new THREE.Vector3(0, 0, 0)
         : targetPos.clone().add(forward.multiplyScalar(12));
-      
+
       state.camera.position.lerp(targetPos, delta * 3.5);
       orbitRef.current.target.lerp(targetLookAt, delta * 3.5);
       orbitRef.current.update();
-      
+
       if (state.camera.position.distanceTo(targetPos) < 0.08) {
         setActiveCamera(null);
       }
@@ -111,7 +154,7 @@ function ColoredProtein({
   const proteinMeshes = useMemo(() => {
     const validMeshes = [];
     const pocket6Coords = new THREE.Vector3(2.5, 1.0, -1.5);
-    
+
     Object.values(nodes).forEach((node) => {
       if (node.isMesh) {
         const name = node.name.toLowerCase();
@@ -119,8 +162,8 @@ function ColoredProtein({
         const fullName = `${name} ${parentName}`;
 
         if (
-          fullName.includes('plane') || fullName.includes('circle') || 
-          fullName.includes('cam') || fullName.includes('point') || 
+          fullName.includes('plane') || fullName.includes('circle') ||
+          fullName.includes('cam') || fullName.includes('point') ||
           fullName.includes('sun') || fullName.includes('area')
         ) return;
 
@@ -175,20 +218,20 @@ function ColoredProtein({
 
             for (let i = 0; i < posAttr.count; i++) {
               const vPos = new THREE.Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
-              const t = (vPos.y - min.y) / rangeY; 
+              const t = (vPos.y - min.y) / rangeY;
               const vertexColor = new THREE.Color();
-              
-              if (vPos.distanceTo(pocket6Coords) < 2.0) { 
-                vertexColor.copy(cGreen); 
+
+              if (vPos.distanceTo(pocket6Coords) < 2.0) {
+                vertexColor.copy(cGreen);
               } else if (synergyMode) {
                 const distFromCenter = Math.abs(t - 0.5);
                 if (distFromCenter < 0.2) vertexColor.lerpColors(cOrange, cBlue, distFromCenter * 5);
                 else vertexColor.copy(cBlue).multiplyScalar(0.3);
               } else {
-                if (t < 0.5) vertexColor.lerpColors(cGreen, cBlue, t * 2); 
-                else vertexColor.lerpColors(cBlue, cPurple, (t - 0.5) * 2); 
+                if (t < 0.5) vertexColor.lerpColors(cGreen, cBlue, t * 2);
+                else vertexColor.lerpColors(cBlue, cPurple, (t - 0.5) * 2);
               }
-              
+
               if (isDimmed) vertexColor.multiplyScalar(0.15);
               colors.push(vertexColor.r, vertexColor.g, vertexColor.b);
             }
@@ -218,9 +261,9 @@ function ColoredProtein({
             scale={node.scale}
             morphTargetInfluences={node.morphTargetInfluences}
             morphTargetDictionary={node.morphTargetDictionary}
-            userData={{ 
-              type, 
-              origPos: node.position.clone(), 
+            userData={{
+              type,
+              origPos: node.position.clone(),
               origScale: node.scale.clone(),
               center: meshCenter
             }}
@@ -231,14 +274,12 @@ function ColoredProtein({
                 return;
               }
 
-              const localPoint = groupRef.current
-                ? groupRef.current.worldToLocal(e.point.clone())
-                : e.point;
-
-              const nearest = findNearestResidue(residues, localPoint);
+              const { localPoint, alignedPoint } = getAlignedResiduePoint(e.point);
+              const nearest = findNearestResidue(residues, alignedPoint);
               if (nearest) {
                 console.log('single click', nearest.resi, nearest.resn, nearest.distance, {
                   localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
+                  alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
                   residue: nearest
                 });
                 setTooltip({
@@ -264,15 +305,13 @@ function ColoredProtein({
               e.stopPropagation();
               if (toolMode === 'MEASURE') return;
 
-              const localPoint = groupRef.current
-                ? groupRef.current.worldToLocal(e.point.clone())
-                : e.point;
-
-              const nearest = findNearestResidue(residues, localPoint);
+              const { localPoint, alignedPoint } = getAlignedResiduePoint(e.point);
+              const nearest = findNearestResidue(residues, alignedPoint);
               if (!nearest) return;
 
               console.log('double click', nearest.resi, nearest.resn, nearest.distance, {
                 localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
+                alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
                 residue: nearest
               });
 
@@ -317,7 +356,7 @@ function ColoredProtein({
       }
     });
     return validMeshes;
-  }, [nodes, residues, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, residues, residueOffset, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
