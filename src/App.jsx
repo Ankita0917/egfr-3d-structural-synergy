@@ -30,10 +30,10 @@ const RESIDUE_DATABASE = {
 };
 
 // --- 3D PROTEIN & ANIMATION COMPONENT ---
-// --- 3D PROTEIN & ANIMATION COMPONENT ---
 function ColoredProtein({
   url,
   residues,
+  onSelectResidue,
   filterState,
   xrayOpacity,
   synergyMode,
@@ -69,25 +69,24 @@ function ColoredProtein({
     return new THREE.Vector3().addVectors(min, max).multiplyScalar(0.5);
   }, [residues]);
 
+  const meshCenter = useMemo(() => {
+    if (!nodes) return new THREE.Vector3(0, 0, 0);
+    const box = new THREE.Box3();
+    Object.values(nodes).forEach((node) => {
+      if (node.isMesh && node.geometry) {
+        node.geometry.computeBoundingBox();
+        if (node.geometry.boundingBox) {
+          box.union(node.geometry.boundingBox);
+        }
+      }
+    });
+    return box.isEmpty() ? new THREE.Vector3(0, 0, 0) : box.getCenter(new THREE.Vector3());
+  }, [nodes]);
+
   const getAlignedResiduePoint = (worldPoint) => {
     const localPoint = groupRef.current
       ? groupRef.current.worldToLocal(worldPoint.clone())
       : worldPoint.clone();
-
-    const meshBox = new THREE.Box3();
-    if (groupRef.current) {
-      groupRef.current.traverse((child) => {
-        if (child.isMesh && child.geometry) {
-          child.geometry.computeBoundingBox();
-          const b = child.geometry.boundingBox.clone().applyMatrix4(child.matrix);
-          meshBox.union(b);
-        }
-      });
-    }
-
-    const meshCenter = meshBox.isEmpty()
-      ? new THREE.Vector3(0, 0, 0)
-      : meshBox.getCenter(new THREE.Vector3());
 
     const alignedPoint = localPoint.clone().sub(meshCenter).add(residueOffset);
     return { localPoint, alignedPoint };
@@ -183,8 +182,8 @@ function ColoredProtein({
 
         const geometry = node.geometry.clone();
         geometry.computeBoundingBox();
-        const meshCenter = new THREE.Vector3();
-        geometry.boundingBox.getCenter(meshCenter);
+        const localMeshCenter = new THREE.Vector3();
+        geometry.boundingBox.getCenter(localMeshCenter);
 
         let material;
 
@@ -265,7 +264,7 @@ function ColoredProtein({
               type,
               origPos: node.position.clone(),
               origScale: node.scale.clone(),
-              center: meshCenter
+              center: localMeshCenter
             }}
             onClick={(e) => {
               e.stopPropagation();
@@ -277,6 +276,7 @@ function ColoredProtein({
               const { localPoint, alignedPoint } = getAlignedResiduePoint(e.point);
               const nearest = findNearestResidue(residues, alignedPoint);
               if (nearest) {
+                if (onSelectResidue) onSelectResidue(nearest);
                 console.log('single click', nearest.resi, nearest.resn, nearest.distance, {
                   localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
                   alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
@@ -309,6 +309,7 @@ function ColoredProtein({
               const nearest = findNearestResidue(residues, alignedPoint);
               if (!nearest) return;
 
+              if (onSelectResidue) onSelectResidue(nearest);
               console.log('double click', nearest.resi, nearest.resn, nearest.distance, {
                 localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
                 alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
@@ -356,7 +357,7 @@ function ColoredProtein({
       }
     });
     return validMeshes;
-  }, [nodes, residues, residueOffset, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, residues, residueOffset, meshCenter, onSelectResidue, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
@@ -372,26 +373,27 @@ export default function App() {
   const [residues, setResidues] = useState([]);
   const [selectedResidue, setSelectedResidue] = useState(null);
 
-  useEffect(() => {
-  loadResidues("/6duk_residues.json")
-    .then(setResidues)
-    .catch(console.error);
-}, []);
   const [filterState, setFilterState] = useState('ALL');
   const [toolMode, setToolMode] = useState('ROTATE');
   const [xrayOpacity, setXrayOpacity] = useState(1.0);
   const [synergyMode, setSynergyMode] = useState(false);
   const [isBound, setIsBound] = useState(true);
   const [activeCamera, setActiveCamera] = useState(null);
-  
+
   const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, data: null });
   const [tutorialStep, setTutorialStep] = useState(1);
   const [measurePoints, setMeasurePoints] = useState([]);
-  
+
   const [showSynergyTable, setShowSynergyTable] = useState(false);
   const [showMoleculeInfo, setShowMoleculeInfo] = useState(false);
-  
+
   const orbitRef = useRef(null);
+
+  useEffect(() => {
+    loadResidues("/6duk_residues.json")
+      .then(setResidues)
+      .catch(console.error);
+  }, []);
 
   useEffect(() => {
     setActiveCamera('Cam_full_hexamer');
@@ -399,10 +401,10 @@ export default function App() {
 
   const handleStepChange = (step) => {
     setTutorialStep(step);
-    if (step === 1) { setActiveCamera('Cam_full_hexamer'); setFilterState('ALL'); setSynergyMode(false); } 
-    else if (step === 2) { setFilterState('ALL'); setSynergyMode(false); } 
-    else if (step === 3) { setFilterState('ALL'); setSynergyMode(false); } 
-    else if (step === 4) { setFilterState('ALL'); setSynergyMode(false); } 
+    if (step === 1) { setActiveCamera('Cam_full_hexamer'); setFilterState('ALL'); setSynergyMode(false); }
+    else if (step === 2) { setFilterState('ALL'); setSynergyMode(false); }
+    else if (step === 3) { setFilterState('ALL'); setSynergyMode(false); }
+    else if (step === 4) { setFilterState('ALL'); setSynergyMode(false); }
     else if (step === 5) { setActiveCamera('Cam_full_hexamer'); setFilterState('BOTH'); setSynergyMode(true); }
   };
 
@@ -436,7 +438,7 @@ export default function App() {
 
   return (
     <div style={{ width: '100vw', height: '100vh', backgroundColor: '#050505', position: 'relative', overflow: 'hidden', fontFamily: 'sans-serif', cursor: getCursorStyle() }}>
-      
+
       {/* HEADER */}
       <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', padding: '12px 20px', background: 'linear-gradient(90deg, #111 0%, #1a1a2e 50%, #111 100%)', borderBottom: '1px solid #333', zIndex: 10, display: 'flex', justifyContent: 'center', boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
         <h2 style={{ margin: 0, color: '#E0E0E0', fontSize: '18px', letterSpacing: '2px', textTransform: 'uppercase' }}>
@@ -521,7 +523,7 @@ export default function App() {
           <button onClick={() => setSynergyMode(!synergyMode)} style={{ width: '100%', padding: '8px', cursor: 'pointer', border: '1px solid #FF5500', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', transition: 'all 0.2s', backgroundColor: synergyMode ? '#FF5500' : 'transparent', color: synergyMode ? 'white' : '#FF5500' }}>
             {synergyMode ? 'Disable Synergy Pathway' : 'Map Synergy Pathway'}
           </button>
-          
+
           <button onClick={() => setIsBound(!isBound)} style={{ width: '100%', padding: '8px', marginTop: '8px', cursor: 'pointer', border: '1px solid #00F0FF', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', transition: 'all 0.2s', backgroundColor: !isBound ? '#00F0FF' : 'transparent', color: !isBound ? '#000' : '#00F0FF' }}>
             {isBound ? '▶ Unbind Ligands (Open)' : '◀ Bind Ligands (Lock)'}
           </button>
@@ -542,7 +544,7 @@ export default function App() {
             <h3 style={{ margin: 0, color: '#00F0FF', fontSize: '20px' }}>About EGFR & Dual-Inhibition Strategy</h3>
             <button onClick={() => setShowMoleculeInfo(false)} style={{ background: 'none', border: 'none', color: '#888', fontSize: '22px', cursor: 'pointer' }}>✕</button>
           </div>
-          
+
           <div style={{ marginBottom: '14px' }}>
             <h4 style={{ color: '#00F0FF', margin: '0 0 4px 0', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Normal Physiological Function</h4>
             <p style={{ fontSize: '13px', lineHeight: '1.6', color: '#DDD', margin: 0 }}>
@@ -633,53 +635,68 @@ export default function App() {
 
       {/* RIGHT TOOLBAR WITH HOVER TITLES */}
       <div style={{ position: 'absolute', top: '50%', right: 20, transform: 'translateY(-50%)', zIndex: 10, display: 'flex', flexDirection: 'column', gap: '8px', background: 'rgba(15, 15, 20, 0.85)', padding: '10px', borderRadius: '8px', border: '1px solid #333', backdropFilter: 'blur(8px)' }}>
-        {['ROTATE', 'PAN', 'ZOOM', 'MEASURE'].map(mode => {
-          let hintText = '';
-          if (mode === 'ROTATE') hintText = 'Shortcut: Left Click + Drag';
-          if (mode === 'PAN') hintText = 'Shortcut: Right Click + Drag';
-          if (mode === 'ZOOM') hintText = 'Shortcut: Scroll';
-          if (mode === 'MEASURE') hintText = 'Click 2 atoms to measure';
-
-          return (
-            <button 
-              key={mode}
-              title={hintText}
-              onClick={() => setToolMode(mode)}
-              style={{ 
-                padding: '8px 12px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', transition: 'all 0.2s',
-                backgroundColor: toolMode === mode ? '#00F0FF' : '#222',
-                color: toolMode === mode ? '#000' : '#888'
-              }}
-            >
-              {mode}
-            </button>
-          )
-        })}
-        <button onClick={resetCamera} style={{ padding: '8px 12px', cursor: 'pointer', border: '1px solid #00F0FF', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: 'transparent', color: '#00F0FF', marginTop: '6px', transition: 'all 0.2s' }} onMouseOver={e => { e.target.style.backgroundColor = '#00F0FF'; e.target.style.color = '#000'; }} onMouseOut={e => { e.target.style.backgroundColor = 'transparent'; e.target.style.color = '#00F0FF'; }}>
-          RESET
-        </button>
+        <button title="Rotate Model" onClick={() => setToolMode('ROTATE')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'ROTATE' ? '#00F0FF' : '#222', color: toolMode === 'ROTATE' ? '#000' : '#AAA' }}>ROT</button>
+        <button title="Pan View" onClick={() => setToolMode('PAN')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'PAN' ? '#00F0FF' : '#222', color: toolMode === 'PAN' ? '#000' : '#AAA' }}>PAN</button>
+        <button title="Zoom View" onClick={() => setToolMode('ZOOM')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'ZOOM' ? '#00F0FF' : '#222', color: toolMode === 'ZOOM' ? '#000' : '#AAA' }}>ZOOM</button>
+        <button title="Measure Distance" onClick={() => { setToolMode('MEASURE'); setMeasurePoints([]); }} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'MEASURE' ? '#00F0FF' : '#222', color: toolMode === 'MEASURE' ? '#000' : '#AAA' }}>DIST</button>
+        <button title="Reset Camera" onClick={resetCamera} style={{ padding: '8px', cursor: 'pointer', border: '1px solid #555', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: '#1a1a1a', color: '#FFF' }}>RST</button>
+        <button title="Guided Tour" onClick={() => handleStepChange(1)} style={{ padding: '8px', cursor: 'pointer', border: '1px solid #00F0FF', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: '#112228', color: '#00F0FF' }}>TOUR</button>
       </div>
 
-      {/* 3D CANVAS & LOADING SCREEN */}
-      <Canvas camera={{ position: [0, 0, 2], fov: 45 }}>
-        <ambientLight intensity={0.8} />
-        <directionalLight position={[10, 20, 15]} intensity={1.5} />
-        <OrbitControls ref={orbitRef} mouseButtons={mouseButtons} enableRotate={true} enablePan={true} enableZoom={true} />
-        <Suspense fallback={null}>
-          <ColoredProtein url="/protein.glb"residues={residues} filterState={filterState} xrayOpacity={xrayOpacity} synergyMode={synergyMode} setTooltip={setTooltip} toolMode={toolMode} addMeasurePoint={addMeasurePoint} isBound={isBound} activeCamera={activeCamera} setActiveCamera={setActiveCamera} orbitRef={orbitRef} />
-        </Suspense>
-        {measurePoints.length === 2 && <Line points={measurePoints} color="#00F0FF" lineWidth={3} dashed={false} />}
-      </Canvas>
+      {/* 3D CANVAS */}
+      <Canvas camera={{ position: [0, 0, 25], fov: 45 }}>
+        <color attach="background" args={['#050505']} />
+        <ambientLight intensity={0.7} />
+        <directionalLight position={[10, 15, 10]} intensity={1.2} />
+        <directionalLight position={[-10, -10, -10]} intensity={0.5} />
 
-      <Loader 
-        containerStyles={{ background: '#050505' }}
-        innerStyles={{ background: 'rgba(0, 240, 255, 0.2)', width: '300px', height: '10px', borderRadius: '5px' }}
-        barStyles={{ background: '#00F0FF', height: '10px', borderRadius: '5px' }}
-        dataStyles={{ color: '#00F0FF', fontSize: '14px', fontFamily: 'sans-serif', fontWeight: 'bold', letterSpacing: '2px', marginTop: '20px' }}
-        dataInterpolation={(p) => `LOADING STRUCTURAL DATA\n\n${p.toFixed(0)}%`}
-      />
+        <Suspense fallback={null}>
+          <ColoredProtein
+            url="/protein.glb"
+            residues={residues}
+            onSelectResidue={setSelectedResidue}
+            filterState={filterState}
+            xrayOpacity={xrayOpacity}
+            synergyMode={synergyMode}
+            setTooltip={setTooltip}
+            toolMode={toolMode}
+            addMeasurePoint={addMeasurePoint}
+            isBound={isBound}
+            activeCamera={activeCamera}
+            setActiveCamera={setActiveCamera}
+            orbitRef={orbitRef}
+          />
+        </Suspense>
+
+        {measurePoints.map((pt, idx) => (
+          <mesh key={idx} position={pt}>
+            <sphereGeometry args={[0.25, 16, 16]} />
+            <meshBasicMaterial color="#00F0FF" />
+          </mesh>
+        ))}
+
+        {measurePoints.length === 2 && (
+          <Line
+            points={measurePoints}
+            color="#00F0FF"
+            lineWidth={2}
+          />
+        )}
+
+        <OrbitControls
+          ref={orbitRef}
+          mouseButtons={mouseButtons}
+          enableDamping
+          dampingFactor={0.05}
+        />
+      </Canvas>
+      <Loader />
+
+      {selectedResidue && (
+        <div style={{ position: 'absolute', bottom: 12, left: 20, zIndex: 10, fontSize: '11px', color: '#888', pointerEvents: 'none' }}>
+          Selected: {selectedResidue.resn} {selectedResidue.resi} (Chain {selectedResidue.chain})
+        </div>
+      )}
     </div>
   );
 }
-
-useGLTF.preload('/protein.glb');
