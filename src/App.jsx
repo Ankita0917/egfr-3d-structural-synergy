@@ -29,6 +29,35 @@ const RESIDUE_DATABASE = {
   }
 };
 
+function findResidueByQuery(residues, query) {
+  const raw = (query || '').trim();
+  if (!raw || !residues?.length) return null;
+
+  let chainFilter = null;
+  let rest = raw;
+
+  if (raw.includes(':')) {
+    const [c, r] = raw.split(':');
+    chainFilter = c.trim().toUpperCase() || null;
+    rest = (r || '').trim();
+  }
+
+  const numMatch = rest.match(/\d+/);
+  const targetNum = numMatch ? numMatch[0] : rest.toUpperCase();
+
+  return (
+    residues.find((r) => {
+      const resiStr = String(r.resi ?? '').trim();
+      const resiNumMatch = resiStr.match(/\d+/);
+      const rNum = resiNumMatch ? resiNumMatch[0] : resiStr.toUpperCase();
+
+      const sameResi = rNum === targetNum || resiStr.toUpperCase() === rest.toUpperCase();
+      const sameChain = !chainFilter || String(r.chain ?? '').trim().toUpperCase() === chainFilter;
+      return sameResi && sameChain;
+    }) || null
+  );
+}
+
 // --- 3D PROTEIN & ANIMATION COMPONENT ---
 function ColoredProtein({
   url,
@@ -170,7 +199,6 @@ function ColoredProtein({
   };
 
   useFrame((state, delta) => {
-    // 1a. Smooth Zoom Into Searched Residue
     if (focusResidue && orbitRef.current) {
       const targetLookAt = getResidueWorldPosition(focusResidue);
       if (targetLookAt) {
@@ -194,7 +222,6 @@ function ColoredProtein({
       }
     }
 
-    // 1b. Smooth Camera Fly-To Animation
     if (!focusResidue && activeCamera && orbitRef.current && nodes[activeCamera]) {
       const camNode = nodes[activeCamera];
       camNode.updateMatrixWorld(true);
@@ -220,7 +247,6 @@ function ColoredProtein({
       }
     }
 
-    // 2. Sequential Animation: Ligands First, Clamps Second
     const targetMaster = isBound ? 1 : 0;
     masterProgress.current = THREE.MathUtils.lerp(masterProgress.current, targetMaster, delta * 1.5);
 
@@ -245,7 +271,6 @@ function ColoredProtein({
       });
     }
 
-    // 3. Synergy Pathway Pulsing Animation
     if (synergyMode && synergyMaterialRef.current) {
       synergyMaterialRef.current.emissiveIntensity = 0.4 + Math.sin(state.clock.elapsedTime * 6) * 0.4;
     }
@@ -466,6 +491,11 @@ export default function App() {
   const [residueQuery, setResidueQuery] = useState('');
   const [focusResidue, setFocusResidue] = useState(null);
 
+  // Residue-to-residue measurement state
+  const [measureRes1Query, setMeasureRes1Query] = useState('');
+  const [measureRes2Query, setMeasureRes2Query] = useState('');
+  const [residueDistanceResult, setResidueDistanceResult] = useState(null);
+
   useEffect(() => {
     loadResidues("/6duk_residues.json")
       .then(setResidues)
@@ -513,27 +543,7 @@ export default function App() {
       return;
     }
 
-    let chainFilter = null;
-    let rest = raw;
-
-    if (raw.includes(':')) {
-      const [c, r] = raw.split(':');
-      chainFilter = c.trim().toUpperCase() || null;
-      rest = (r || '').trim();
-    }
-
-    const numMatch = rest.match(/\d+/);
-    const targetNum = numMatch ? numMatch[0] : rest.toUpperCase();
-
-    const match = residues.find((r) => {
-      const resiStr = String(r.resi ?? '').trim();
-      const resiNumMatch = resiStr.match(/\d+/);
-      const rNum = resiNumMatch ? resiNumMatch[0] : resiStr.toUpperCase();
-
-      const sameResi = rNum === targetNum || resiStr.toUpperCase() === rest.toUpperCase();
-      const sameChain = !chainFilter || String(r.chain ?? '').trim().toUpperCase() === chainFilter;
-      return sameResi && sameChain;
-    });
+    const match = findResidueByQuery(residues, raw);
 
     if (match) {
       setSelectedResidue(match);
@@ -558,13 +568,47 @@ export default function App() {
         y: 90,
         data: {
           name: `Not Found: ${raw}`,
-          location: chainFilter ? `Chain ${chainFilter}` : 'All Chains',
+          location: '6duk_residues.json',
           interactionType: 'Lookup Status',
           roleInSynergy: `No residue matching "${raw}" was found in 6duk_residues.json.`,
           color: '#FF5500',
         },
       });
     }
+  };
+
+  const handleMeasureResidues = (e) => {
+    e.preventDefault();
+    const q1 = measureRes1Query.trim();
+    const q2 = measureRes2Query.trim();
+    if (!q1 || !q2) {
+      setResidueDistanceResult({ error: 'Enter both residues first.' });
+      return;
+    }
+    if (!residues?.length) {
+      setResidueDistanceResult({ error: 'Residue data not loaded yet.' });
+      return;
+    }
+
+    const r1 = findResidueByQuery(residues, q1);
+    const r2 = findResidueByQuery(residues, q2);
+
+    if (!r1 || !r2) {
+      setResidueDistanceResult({
+        error: `Could not find ${!r1 ? q1 : q2} in 6duk_residues.json.`,
+      });
+      return;
+    }
+
+    const p1 = new THREE.Vector3(Number(r1.x), Number(r1.y), Number(r1.z));
+    const p2 = new THREE.Vector3(Number(r2.x), Number(r2.y), Number(r2.z));
+    const dist = p1.distanceTo(p2).toFixed(2);
+
+    setResidueDistanceResult({
+      distance: dist,
+      r1,
+      r2,
+    });
   };
 
   const handleStepChange = (step) => {
@@ -661,16 +705,83 @@ export default function App() {
         </div>
       )}
 
-      {/* MEASURE UI */}
+      {/* MEASURE UI WITH 2 RESIDUE INPUTS */}
       {toolMode === 'MEASURE' && (
-        <div style={{ position: 'absolute', top: 70, right: 100, background: 'rgba(15,15,20,0.95)', color: 'white', padding: '15px 20px', borderRadius: '10px', zIndex: 10, border: '2px solid #00F0FF', fontSize: '14px', boxShadow: '0 10px 25px rgba(0,0,0,0.7)', minWidth: '180px', textAlign: 'center' }}>
-          <div style={{ fontWeight: 'bold', marginBottom: '8px', color: '#00F0FF' }}>
-            {measurePoints.length < 2 ? "Click 2 atoms to measure" : `Distance: ${distance} Å`}
+        <div style={{ position: 'absolute', top: 70, right: 100, background: 'rgba(15,15,20,0.95)', color: 'white', padding: '15px 18px', borderRadius: '10px', zIndex: 10, border: '2px solid #00F0FF', fontSize: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.7)', width: '230px' }}>
+          <div style={{ fontWeight: 'bold', marginBottom: '8px', color: '#00F0FF', fontSize: '13px', textAlign: 'center' }}>
+            Measure Residue Distance
           </div>
-          {measurePoints.length > 0 && (
-            <button onClick={() => setMeasurePoints([])} style={{ background: '#D9534F', color: 'white', border: 'none', cursor: 'pointer', width: '100%', padding: '6px', borderRadius: '4px', fontWeight: 'bold', fontSize: '12px', transition: 'opacity 0.2s' }} onMouseOver={e => e.target.style.opacity = 0.8} onMouseOut={e => e.target.style.opacity = 1}>
-              Clear Points
+          <form onSubmit={handleMeasureResidues} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <input
+              type="text"
+              value={measureRes1Query}
+              onChange={(e) => setMeasureRes1Query(e.target.value)}
+              placeholder="Residue 1 (e.g. 745 or A:745)"
+              style={{
+                padding: '6px 8px',
+                borderRadius: '4px',
+                border: '1px solid #444',
+                background: '#111',
+                color: '#FFF',
+                fontSize: '11px',
+              }}
+            />
+            <input
+              type="text"
+              value={measureRes2Query}
+              onChange={(e) => setMeasureRes2Query(e.target.value)}
+              placeholder="Residue 2 (e.g. 824 or A:824)"
+              style={{
+                padding: '6px 8px',
+                borderRadius: '4px',
+                border: '1px solid #444',
+                background: '#111',
+                color: '#FFF',
+                fontSize: '11px',
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                padding: '6px',
+                borderRadius: '4px',
+                border: 'none',
+                background: '#00F0FF',
+                color: '#000',
+                fontWeight: 'bold',
+                fontSize: '11px',
+                cursor: 'pointer',
+              }}
+            >
+              Calculate Distance
             </button>
+          </form>
+
+          {residueDistanceResult?.error && (
+            <div style={{ marginTop: '8px', color: '#FF5500', fontSize: '11px', textAlign: 'center' }}>
+              {residueDistanceResult.error}
+            </div>
+          )}
+
+          {residueDistanceResult?.distance && (
+            <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #333', textAlign: 'center' }}>
+              <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#00FF88' }}>
+                {residueDistanceResult.distance} Å
+              </div>
+              <div style={{ fontSize: '10px', color: '#AAA', marginTop: '4px' }}>
+                {residueDistanceResult.r1.resn} {residueDistanceResult.r1.resi} ({residueDistanceResult.r1.chain}) ↔{' '}
+                {residueDistanceResult.r2.resn} {residueDistanceResult.r2.resi} ({residueDistanceResult.r2.chain})
+              </div>
+            </div>
+          )}
+
+          {measurePoints.length > 0 && (
+            <div style={{ marginTop: '8px', fontSize: '11px', color: '#00F0FF', textAlign: 'center' }}>
+              {measurePoints.length < 2 ? "3D click: 1/2 points set" : `3D click distance: ${distance} Å`}
+              <button onClick={() => setMeasurePoints([])} style={{ marginTop: '6px', background: '#D9534F', color: 'white', border: 'none', cursor: 'pointer', width: '100%', padding: '5px', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px' }}>
+                Clear 3D Points
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -861,7 +972,7 @@ export default function App() {
           if (mode === 'ROTATE') hintText = 'Shortcut: Left Click + Drag';
           if (mode === 'PAN') hintText = 'Shortcut: Right Click + Drag';
           if (mode === 'ZOOM') hintText = 'Shortcut: Scroll';
-          if (mode === 'MEASURE') hintText = 'Click 2 atoms to measure';
+          if (mode === 'MEASURE') hintText = 'Enter 2 residues or click 2 atoms';
           return (
             <button
               key={mode}
