@@ -322,11 +322,6 @@ function ColoredProtein({
               const nearest = findNearestResidue(residues, alignedPoint);
               if (nearest) {
                 if (onSelectResidue) onSelectResidue(nearest);
-                console.log('single click', nearest.resi, nearest.resn, nearest.distance, {
-                  localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
-                  alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
-                  residue: nearest
-                });
                 setTooltip({
                   visible: true,
                   x: Math.min(e.clientX, window.innerWidth - 300),
@@ -355,11 +350,6 @@ function ColoredProtein({
               if (!nearest) return;
 
               if (onSelectResidue) onSelectResidue(nearest);
-              console.log('double click', nearest.resi, nearest.resn, nearest.distance, {
-                localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
-                alignedPoint: { x: alignedPoint.x, y: alignedPoint.y, z: alignedPoint.z },
-                residue: nearest
-              });
 
               const isLys745 =
                 nearest.resn?.toUpperCase() === 'LYS' && String(nearest.resi) === '745';
@@ -417,6 +407,7 @@ function ColoredProtein({
 export default function App() {
   const [residues, setResidues] = useState([]);
   const [selectedResidue, setSelectedResidue] = useState(null);
+  const [residueQuery, setResidueQuery] = useState('');
 
   useEffect(() => {
     loadResidues("/6duk_residues.json")
@@ -443,6 +434,38 @@ export default function App() {
   useEffect(() => {
     setActiveCamera('Cam_full_hexamer');
   }, []);
+
+  const handleFindResidue = (e) => {
+    e.preventDefault();
+    const raw = residueQuery.trim();
+    if (!raw || !residues?.length) return;
+
+    const [chainPart, resiPart] = raw.includes(':') ? raw.split(':') : [null, raw];
+    const targetResi = String(resiPart || chainPart).trim();
+    const targetChain = resiPart ? chainPart.trim().toUpperCase() : null;
+
+    const match = residues.find((r) => {
+      const sameResi = String(r.resi) === targetResi;
+      const sameChain = !targetChain || String(r.chain).toUpperCase() === targetChain;
+      return sameResi && sameChain;
+    });
+
+    if (match) {
+      setSelectedResidue(match);
+      setTooltip({
+        visible: true,
+        x: 260,
+        y: 90,
+        data: {
+          name: `${match.resn} ${match.resi} (Chain ${match.chain})`,
+          location: `α-Carbon (${match.x.toFixed(1)}, ${match.y.toFixed(1)}, ${match.z.toFixed(1)})`,
+          interactionType: 'Searched Residue',
+          roleInSynergy: 'Located directly from 6duk_residues.json lookup.',
+          color: '#00F0FF',
+        },
+      });
+    }
+  };
 
   const handleStepChange = (step) => {
     setTutorialStep(step);
@@ -549,6 +572,54 @@ export default function App() {
 
       {/* LEFT PANEL */}
       <div style={{ position: 'absolute', top: 70, left: 20, zIndex: 10, display: 'flex', flexDirection: 'column', gap: '12px', width: '230px' }}>
+        <form
+          onSubmit={handleFindResidue}
+          style={{
+            background: 'rgba(15, 15, 20, 0.85)',
+            padding: '12px',
+            borderRadius: '8px',
+            border: '1px solid #333',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          <h4 style={{ color: 'white', margin: '0 0 8px 0', fontSize: '13px' }}>
+            Find Residue (PyMOL)
+          </h4>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <input
+              type="text"
+              value={residueQuery}
+              onChange={(e) => setResidueQuery(e.target.value)}
+              placeholder="e.g. 824 or A:824"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '6px 8px',
+                borderRadius: '4px',
+                border: '1px solid #444',
+                background: '#111',
+                color: '#FFF',
+                fontSize: '11px',
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                padding: '6px 10px',
+                borderRadius: '4px',
+                border: 'none',
+                background: '#00F0FF',
+                color: '#000',
+                fontWeight: 'bold',
+                fontSize: '11px',
+                cursor: 'pointer',
+              }}
+            >
+              Go
+            </button>
+          </div>
+        </form>
+
         <div style={{ background: 'rgba(15, 15, 20, 0.85)', padding: '12px', borderRadius: '8px', border: '1px solid #333', backdropFilter: 'blur(8px)' }}>
           <h4 style={{ color: 'white', margin: '0 0 8px 0', fontSize: '13px' }}>Isolation Filter</h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
