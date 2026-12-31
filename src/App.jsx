@@ -373,6 +373,12 @@ export default function App() {
   const [residues, setResidues] = useState([]);
   const [selectedResidue, setSelectedResidue] = useState(null);
 
+  useEffect(() => {
+    loadResidues("/6duk_residues.json")
+      .then(setResidues)
+      .catch(console.error);
+  }, []);
+
   const [filterState, setFilterState] = useState('ALL');
   const [toolMode, setToolMode] = useState('ROTATE');
   const [xrayOpacity, setXrayOpacity] = useState(1.0);
@@ -388,12 +394,6 @@ export default function App() {
   const [showMoleculeInfo, setShowMoleculeInfo] = useState(false);
 
   const orbitRef = useRef(null);
-
-  useEffect(() => {
-    loadResidues("/6duk_residues.json")
-      .then(setResidues)
-      .catch(console.error);
-  }, []);
 
   useEffect(() => {
     setActiveCamera('Cam_full_hexamer');
@@ -635,21 +635,37 @@ export default function App() {
 
       {/* RIGHT TOOLBAR WITH HOVER TITLES */}
       <div style={{ position: 'absolute', top: '50%', right: 20, transform: 'translateY(-50%)', zIndex: 10, display: 'flex', flexDirection: 'column', gap: '8px', background: 'rgba(15, 15, 20, 0.85)', padding: '10px', borderRadius: '8px', border: '1px solid #333', backdropFilter: 'blur(8px)' }}>
-        <button title="Rotate Model" onClick={() => setToolMode('ROTATE')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'ROTATE' ? '#00F0FF' : '#222', color: toolMode === 'ROTATE' ? '#000' : '#AAA' }}>ROT</button>
-        <button title="Pan View" onClick={() => setToolMode('PAN')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'PAN' ? '#00F0FF' : '#222', color: toolMode === 'PAN' ? '#000' : '#AAA' }}>PAN</button>
-        <button title="Zoom View" onClick={() => setToolMode('ZOOM')} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'ZOOM' ? '#00F0FF' : '#222', color: toolMode === 'ZOOM' ? '#000' : '#AAA' }}>ZOOM</button>
-        <button title="Measure Distance" onClick={() => { setToolMode('MEASURE'); setMeasurePoints([]); }} style={{ padding: '8px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: toolMode === 'MEASURE' ? '#00F0FF' : '#222', color: toolMode === 'MEASURE' ? '#000' : '#AAA' }}>DIST</button>
-        <button title="Reset Camera" onClick={resetCamera} style={{ padding: '8px', cursor: 'pointer', border: '1px solid #555', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: '#1a1a1a', color: '#FFF' }}>RST</button>
-        <button title="Guided Tour" onClick={() => handleStepChange(1)} style={{ padding: '8px', cursor: 'pointer', border: '1px solid #00F0FF', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: '#112228', color: '#00F0FF' }}>TOUR</button>
+        {['ROTATE', 'PAN', 'ZOOM', 'MEASURE'].map(mode => {
+          let hintText = '';
+          if (mode === 'ROTATE') hintText = 'Shortcut: Left Click + Drag';
+          if (mode === 'PAN') hintText = 'Shortcut: Right Click + Drag';
+          if (mode === 'ZOOM') hintText = 'Shortcut: Scroll';
+          if (mode === 'MEASURE') hintText = 'Click 2 atoms to measure';
+          return (
+            <button
+              key={mode}
+              title={hintText}
+              onClick={() => setToolMode(mode)}
+              style={{
+                padding: '8px 12px', cursor: 'pointer', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', transition: 'all 0.2s',
+                backgroundColor: toolMode === mode ? '#00F0FF' : '#222',
+                color: toolMode === mode ? '#000' : '#888'
+              }}
+            >
+              {mode}
+            </button>
+          );
+        })}
+        <button onClick={resetCamera} style={{ padding: '8px 12px', cursor: 'pointer', border: '1px solid #00F0FF', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px', backgroundColor: 'transparent', color: '#00F0FF', marginTop: '6px', transition: 'all 0.2s' }} onMouseOver={e => { e.target.style.backgroundColor = '#00F0FF'; e.target.style.color = '#000'; }} onMouseOut={e => { e.target.style.backgroundColor = 'transparent'; e.target.style.color = '#00F0FF'; }}>
+          RESET
+        </button>
       </div>
 
-      {/* 3D CANVAS */}
-      <Canvas camera={{ position: [0, 0, 25], fov: 45 }}>
-        <color attach="background" args={['#050505']} />
-        <ambientLight intensity={0.7} />
-        <directionalLight position={[10, 15, 10]} intensity={1.2} />
-        <directionalLight position={[-10, -10, -10]} intensity={0.5} />
-
+      {/* 3D CANVAS & LOADING SCREEN */}
+      <Canvas camera={{ position: [0, 0, 2], fov: 45 }}>
+        <ambientLight intensity={0.8} />
+        <directionalLight position={[10, 20, 15]} intensity={1.5} />
+        <OrbitControls ref={orbitRef} mouseButtons={mouseButtons} enableRotate={true} enablePan={true} enableZoom={true} />
         <Suspense fallback={null}>
           <ColoredProtein
             url="/protein.glb"
@@ -667,30 +683,15 @@ export default function App() {
             orbitRef={orbitRef}
           />
         </Suspense>
-
-        {measurePoints.map((pt, idx) => (
-          <mesh key={idx} position={pt}>
-            <sphereGeometry args={[0.25, 16, 16]} />
-            <meshBasicMaterial color="#00F0FF" />
-          </mesh>
-        ))}
-
-        {measurePoints.length === 2 && (
-          <Line
-            points={measurePoints}
-            color="#00F0FF"
-            lineWidth={2}
-          />
-        )}
-
-        <OrbitControls
-          ref={orbitRef}
-          mouseButtons={mouseButtons}
-          enableDamping
-          dampingFactor={0.05}
-        />
+        {measurePoints.length === 2 && <Line points={measurePoints} color="#00F0FF" lineWidth={3} dashed={false} />}
       </Canvas>
-      <Loader />
+      <Loader
+        containerStyles={{ background: '#050505' }}
+        innerStyles={{ background: 'rgba(0, 240, 255, 0.2)', width: '300px', height: '10px', borderRadius: '5px' }}
+        barStyles={{ background: '#00F0FF', height: '10px', borderRadius: '5px' }}
+        dataStyles={{ color: '#00F0FF', fontSize: '14px', fontFamily: 'sans-serif', fontWeight: 'bold', letterSpacing: '2px', marginTop: '20px' }}
+        dataInterpolation={(p) => `LOADING STRUCTURAL DATA\n\n${p.toFixed(0)}%`}
+      />
 
       {selectedResidue && (
         <div style={{ position: 'absolute', bottom: 12, left: 20, zIndex: 10, fontSize: '11px', color: '#888', pointerEvents: 'none' }}>
@@ -700,3 +701,4 @@ export default function App() {
     </div>
   );
 }
+useGLTF.preload('/protein.glb');
