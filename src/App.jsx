@@ -2,6 +2,7 @@ import React, { useMemo, useState, Suspense, useRef, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useGLTF, OrbitControls, Center, Line, Loader } from '@react-three/drei';
 import * as THREE from 'three';
+import { loadResidues, findNearestResidue } from "./residueLookup";
 
 // --- RESIDUE & LIGAND INTERACTION DATABASE ---
 const RESIDUE_DATABASE = {
@@ -29,7 +30,20 @@ const RESIDUE_DATABASE = {
 };
 
 // --- 3D PROTEIN & ANIMATION COMPONENT ---
-function ColoredProtein({ url, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint, isBound, activeCamera, setActiveCamera, orbitRef }) {
+function ColoredProtein({
+  url,
+  residues,
+  filterState,
+  xrayOpacity,
+  synergyMode,
+  setTooltip,
+  toolMode,
+  addMeasurePoint,
+  isBound,
+  activeCamera,
+  setActiveCamera,
+  orbitRef
+}) {
   const { nodes } = useGLTF(url);
   const synergyMaterialRef = useRef();
   const groupRef = useRef();
@@ -214,12 +228,40 @@ function ColoredProtein({ url, filterState, xrayOpacity, synergyMode, setTooltip
               e.stopPropagation();
               if (toolMode === 'MEASURE') {
                 addMeasurePoint(e.point);
+                return;
+              }
+
+              // Convert world-space click hit back into the model's local coordinate space
+              const localPoint = groupRef.current
+                ? groupRef.current.worldToLocal(e.point.clone())
+                : e.point;
+
+              const nearest = findNearestResidue(residues, localPoint);
+              if (nearest) {
+                console.log('Clicked residue:', nearest);
+                setTooltip({
+                  visible: true,
+                  x: Math.min(e.clientX, window.innerWidth - 300),
+                  y: Math.min(e.clientY, window.innerHeight - 250),
+                  data: {
+                    name: `${nearest.resn} ${nearest.resi} (Chain ${nearest.chain})`,
+                    location: `α-Carbon (${nearest.x.toFixed(1)}, ${nearest.y.toFixed(1)}, ${nearest.z.toFixed(1)})`,
+                    interactionType:
+                      type === 'ANP'
+                        ? 'Orthosteric Ligand Region'
+                        : type === 'JBJ'
+                          ? 'Allosteric Ligand Region'
+                          : 'Protein Backbone',
+                    roleInSynergy: `Nearest residue match (${nearest.distance.toFixed(2)} Å from click point).`,
+                    color: type === 'ANP' ? '#FF00AA' : type === 'JBJ' ? '#FFB700' : '#00F0FF',
+                  },
+                });
               }
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
               if (toolMode !== 'MEASURE' && type !== 'UNKNOWN') {
-                const key = type === 'ANP' ? 'ANP' : type === 'JBJ' ? 'JBJ' : type;
+                const key = type === 'ANP' ? 'ANP' : type === 'JBJ' ? 'JBJ' : 'Lys745';
                 setTooltip({ 
                   visible: true, 
                   x: Math.min(e.clientX, window.innerWidth - 300), 
@@ -233,7 +275,7 @@ function ColoredProtein({ url, filterState, xrayOpacity, synergyMode, setTooltip
       }
     });
     return validMeshes;
-  }, [nodes, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, residues, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
@@ -246,6 +288,14 @@ function ColoredProtein({ url, filterState, xrayOpacity, synergyMode, setTooltip
 
 // --- MAIN APP COMPONENT ---
 export default function App() {
+  const [residues, setResidues] = useState([]);
+  const [selectedResidue, setSelectedResidue] = useState(null);
+
+  useEffect(() => {
+  loadResidues("/6duk_residues.json")
+    .then(setResidues)
+    .catch(console.error);
+}, []);
   const [filterState, setFilterState] = useState('ALL');
   const [toolMode, setToolMode] = useState('ROTATE');
   const [xrayOpacity, setXrayOpacity] = useState(1.0);
@@ -535,7 +585,7 @@ export default function App() {
         <directionalLight position={[10, 20, 15]} intensity={1.5} />
         <OrbitControls ref={orbitRef} mouseButtons={mouseButtons} enableRotate={true} enablePan={true} enableZoom={true} />
         <Suspense fallback={null}>
-          <ColoredProtein url="/protein.glb" filterState={filterState} xrayOpacity={xrayOpacity} synergyMode={synergyMode} setTooltip={setTooltip} toolMode={toolMode} addMeasurePoint={addMeasurePoint} isBound={isBound} activeCamera={activeCamera} setActiveCamera={setActiveCamera} orbitRef={orbitRef} />
+          <ColoredProtein url="/protein.glb"residues={residues} filterState={filterState} xrayOpacity={xrayOpacity} synergyMode={synergyMode} setTooltip={setTooltip} toolMode={toolMode} addMeasurePoint={addMeasurePoint} isBound={isBound} activeCamera={activeCamera} setActiveCamera={setActiveCamera} orbitRef={orbitRef} />
         </Suspense>
         {measurePoints.length === 2 && <Line points={measurePoints} color="#00F0FF" lineWidth={3} dashed={false} />}
       </Canvas>
