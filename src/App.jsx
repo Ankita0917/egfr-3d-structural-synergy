@@ -42,7 +42,7 @@ function ColoredProtein({
   isBound,
   activeCamera,
   setActiveCamera,
-  orbitRef,
+  orbitRef
 }) {
   const { nodes } = useGLTF(url);
   const synergyMaterialRef = useRef();
@@ -237,6 +237,10 @@ function ColoredProtein({
 
               const nearest = findNearestResidue(residues, localPoint);
               if (nearest) {
+                console.log('single click', nearest.resi, nearest.resn, nearest.distance, {
+                  localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
+                  residue: nearest
+                });
                 setTooltip({
                   visible: true,
                   x: Math.min(e.clientX, window.innerWidth - 300),
@@ -250,7 +254,7 @@ function ColoredProtein({
                         : type === 'JBJ'
                           ? 'Allosteric Ligand Region'
                           : 'Protein Backbone',
-                    roleInSynergy: `Nearest residue match (${nearest.distance.toFixed(2)} Å from click point).`,
+                    roleInSynergy: `Single-click nearest residue (${nearest.distance.toFixed(2)} Å from click point).`,
                     color: type === 'ANP' ? '#FF00AA' : type === 'JBJ' ? '#FFB700' : '#00F0FF',
                   },
                 });
@@ -266,6 +270,11 @@ function ColoredProtein({
 
               const nearest = findNearestResidue(residues, localPoint);
               if (!nearest) return;
+
+              console.log('double click', nearest.resi, nearest.resn, nearest.distance, {
+                localPoint: { x: localPoint.x, y: localPoint.y, z: localPoint.z },
+                residue: nearest
+              });
 
               const isLys745 =
                 nearest.resn?.toUpperCase() === 'LYS' && String(nearest.resi) === '745';
@@ -298,7 +307,7 @@ function ColoredProtein({
                         : 'Protein Backbone',
                   roleInSynergy: curated
                     ? `${curated.roleInSynergy} (${nearest.distance.toFixed(2)} Å to α-carbon)`
-                    : `Individual residue lookup (${nearest.distance.toFixed(2)} Å from double-click point).`,
+                    : `Double-click residue detail (${nearest.distance.toFixed(2)} Å from click point).`,
                   color: curated ? curated.color : '#00F0FF',
                 },
               });
@@ -308,7 +317,7 @@ function ColoredProtein({
       }
     });
     return validMeshes;
-  }, [nodes, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, residues, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
