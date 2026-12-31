@@ -438,15 +438,44 @@ export default function App() {
   const handleFindResidue = (e) => {
     e.preventDefault();
     const raw = residueQuery.trim();
-    if (!raw || !residues?.length) return;
+    if (!raw) return;
 
-    const [chainPart, resiPart] = raw.includes(':') ? raw.split(':') : [null, raw];
-    const targetResi = String(resiPart || chainPart).trim();
-    const targetChain = resiPart ? chainPart.trim().toUpperCase() : null;
+    if (!residues?.length) {
+      setTooltip({
+        visible: true,
+        x: 260,
+        y: 90,
+        data: {
+          name: 'Residue Data Not Loaded',
+          location: '6duk_residues.json',
+          interactionType: 'Lookup Status',
+          roleInSynergy: 'Residue list is still loading or failed to load from /6duk_residues.json.',
+          color: '#FFB700',
+        },
+      });
+      return;
+    }
+
+    let chainFilter = null;
+    let rest = raw;
+
+    if (raw.includes(':')) {
+      const [c, r] = raw.split(':');
+      chainFilter = c.trim().toUpperCase() || null;
+      rest = (r || '').trim();
+    }
+
+    // Extract digits (e.g. "824", "F824", "F824CA", "PHE 824")
+    const numMatch = rest.match(/\d+/);
+    const targetNum = numMatch ? numMatch[0] : rest.toUpperCase();
 
     const match = residues.find((r) => {
-      const sameResi = String(r.resi) === targetResi;
-      const sameChain = !targetChain || String(r.chain).toUpperCase() === targetChain;
+      const resiStr = String(r.resi ?? '').trim();
+      const resiNumMatch = resiStr.match(/\d+/);
+      const rNum = resiNumMatch ? resiNumMatch[0] : resiStr.toUpperCase();
+
+      const sameResi = rNum === targetNum || resiStr.toUpperCase() === rest.toUpperCase();
+      const sameChain = !chainFilter || String(r.chain ?? '').trim().toUpperCase() === chainFilter;
       return sameResi && sameChain;
     });
 
@@ -458,10 +487,23 @@ export default function App() {
         y: 90,
         data: {
           name: `${match.resn} ${match.resi} (Chain ${match.chain})`,
-          location: `α-Carbon (${match.x.toFixed(1)}, ${match.y.toFixed(1)}, ${match.z.toFixed(1)})`,
+          location: `α-Carbon (${Number(match.x).toFixed(1)}, ${Number(match.y).toFixed(1)}, ${Number(match.z).toFixed(1)})`,
           interactionType: 'Searched Residue',
           roleInSynergy: 'Located directly from 6duk_residues.json lookup.',
           color: '#00F0FF',
+        },
+      });
+    } else {
+      setTooltip({
+        visible: true,
+        x: 260,
+        y: 90,
+        data: {
+          name: `Not Found: ${raw}`,
+          location: chainFilter ? `Chain ${chainFilter}` : 'All Chains',
+          interactionType: 'Lookup Status',
+          roleInSynergy: `No residue matching "${raw}" was found in 6duk_residues.json.`,
+          color: '#FF5500',
         },
       });
     }
