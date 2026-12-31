@@ -51,8 +51,8 @@ function ColoredProtein({
 
   const masterProgress = useRef(1);
 
-  const residueOffset = useMemo(() => {
-    if (!residues?.length) return new THREE.Vector3(0, 0, 0);
+  const residueBounds = useMemo(() => {
+    if (!residues?.length) return null;
 
     const min = new THREE.Vector3(Infinity, Infinity, Infinity);
     const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
@@ -66,21 +66,48 @@ function ColoredProtein({
       if (r.z > max.z) max.z = r.z;
     }
 
-    return new THREE.Vector3().addVectors(min, max).multiplyScalar(0.5);
+    return { min, max };
   }, [residues]);
 
-  const meshCenter = useMemo(() => {
-    if (!nodes) return new THREE.Vector3(0, 0, 0);
+  const localMeshBounds = useMemo(() => {
+    if (!nodes) return null;
+
     const box = new THREE.Box3();
+    const childMatrix = new THREE.Matrix4();
+    const corner = new THREE.Vector3();
+
     Object.values(nodes).forEach((node) => {
-      if (node.isMesh && node.geometry) {
-        node.geometry.computeBoundingBox();
-        if (node.geometry.boundingBox) {
-          box.union(node.geometry.boundingBox);
+      if (!node.isMesh || !node.geometry) return;
+      const name = node.name.toLowerCase();
+      const parentName = node.parent ? node.parent.name.toLowerCase() : '';
+      const fullName = `${name} ${parentName}`;
+      if (
+        fullName.includes('plane') || fullName.includes('circle') ||
+        fullName.includes('cam') || fullName.includes('point') ||
+        fullName.includes('sun') || fullName.includes('area')
+      ) return;
+
+      node.geometry.computeBoundingBox();
+      const gBox = node.geometry.boundingBox;
+      if (!gBox || gBox.isEmpty()) return;
+
+      childMatrix.compose(node.position, node.quaternion, node.scale);
+
+      const xs = [gBox.min.x, gBox.max.x];
+      const ys = [gBox.min.y, gBox.max.y];
+      const zs = [gBox.min.z, gBox.max.z];
+
+      for (const x of xs) {
+        for (const y of ys) {
+          for (const z of zs) {
+            corner.set(x, y, z).applyMatrix4(childMatrix);
+            box.expandByPoint(corner);
+          }
         }
       }
     });
-    return box.isEmpty() ? new THREE.Vector3(0, 0, 0) : box.getCenter(new THREE.Vector3());
+
+    return box.isEmpty() ? null : { min: box.min, max: box.max };
   }, [nodes]);
 
   const getAlignedResiduePoint = (worldPoint) => {
@@ -88,7 +115,25 @@ function ColoredProtein({
       ? groupRef.current.worldToLocal(worldPoint.clone())
       : worldPoint.clone();
 
-    const alignedPoint = localPoint.clone().sub(meshCenter).add(residueOffset);
+    if (!localMeshBounds || !residueBounds) {
+      return { localPoint, alignedPoint: localPoint.clone() };
+    }
+
+    const spanMesh = new THREE.Vector3().subVectors(localMeshBounds.max, localMeshBounds.min);
+    const spanRes = new THREE.Vector3().subVectors(residueBounds.max, residueBounds.min);
+
+    const mapAxis = (val, mMin, mSpan, rMin, rSpan) => {
+      if (!mSpan || Math.abs(mSpan) < 1e-6) return rMin + rSpan * 0.5;
+      const t = (val - mMin) / mSpan;
+      return rMin + t * rSpan;
+    };
+
+    const alignedPoint = new THREE.Vector3(
+      mapAxis(localPoint.x, localMeshBounds.min.x, spanMesh.x, residueBounds.min.x, spanRes.x),
+      mapAxis(localPoint.y, localMeshBounds.min.y, spanMesh.y, residueBounds.min.y, spanRes.y),
+      mapAxis(localPoint.z, localMeshBounds.min.z, spanMesh.z, residueBounds.min.z, spanRes.z)
+    );
+
     return { localPoint, alignedPoint };
   };
 
@@ -182,8 +227,8 @@ function ColoredProtein({
 
         const geometry = node.geometry.clone();
         geometry.computeBoundingBox();
-        const localMeshCenter = new THREE.Vector3();
-        geometry.boundingBox.getCenter(localMeshCenter);
+        const meshCenter = new THREE.Vector3();
+        geometry.boundingBox.getCenter(meshCenter);
 
         let material;
 
@@ -264,7 +309,7 @@ function ColoredProtein({
               type,
               origPos: node.position.clone(),
               origScale: node.scale.clone(),
-              center: localMeshCenter
+              center: meshCenter
             }}
             onClick={(e) => {
               e.stopPropagation();
@@ -357,7 +402,7 @@ function ColoredProtein({
       }
     });
     return validMeshes;
-  }, [nodes, residues, residueOffset, meshCenter, onSelectResidue, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
+  }, [nodes, residues, residueBounds, localMeshBounds, onSelectResidue, filterState, xrayOpacity, synergyMode, setTooltip, toolMode, addMeasurePoint]);
 
   return (
     <Center>
